@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#111111">
+<title>编号水印相机</title>
+<script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
+<style>
+  :root {
+    --bg: #111111;
+    --card: #1e1e1e;
+    --text: #ffffff;
+    --text-dim: #aaaaaa;
+    --accent: #4da3ff;
+    --danger: #ff5a5a;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  #app {
+    position: relative;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* 相机预览区 */
+  #preview-area {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    background: #000;
+    overflow: hidden;
+  }
+  #video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  #canvas {
+    display: none;
+  }
+
+  /* 顶部编号卡片 */
+  #top-bar {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    padding: 14px 16px;
+    background: linear-gradient(to bottom, rgba(0,0,0,0.75), rgba(0,0,0,0));
+    pointer-events: none;
+  }
+  #serial-card {
+    pointer-events: auto;
+    background: rgba(0,0,0,0.65);
+    border-radius: 14px;
+    padding: 12px 16px;
+    text-align: center;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+  #serial-label {
+    font-size: 12px;
+    color: var(--text-dim);
+    letter-spacing: 1px;
+  }
+  #serial-value {
+    font-size: 42px;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: 1px;
+  }
+  #group-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin-top: 8px;
+  }
+  .group-btn {
+    pointer-events: auto;
+    background: rgba(255,255,255,0.15);
+    border: none;
+    color: #fff;
+    font-size: 14px;
+    padding: 8px 14px;
+    border-radius: 20px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .group-btn:active { background: rgba(255,255,255,0.3); }
+  #group-text {
+    font-size: 14px;
+    color: #fff;
+    font-weight: 600;
+    min-width: 72px;
+    text-align: center;
+  }
+
+  /* 底部操作栏 */
+  #bottom-bar {
+    position: relative;
+    background: #000;
+    padding: 16px 24px calc(16px + env(safe-area-inset-bottom));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .side-btn {
+    width: 52px; height: 52px;
+    border-radius: 50%;
+    border: none;
+    background: #2a2a2a;
+    color: #fff;
+    font-size: 20px;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .side-btn:active { background: #3a3a3a; }
+  #shutter {
+    width: 78px; height: 78px;
+    border-radius: 50%;
+    border: 4px solid #fff;
+    background: transparent;
+    cursor: pointer;
+    position: relative;
+  }
+  #shutter::after {
+    content: '';
+    position: absolute;
+    inset: 5px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform 0.1s;
+  }
+  #shutter:active::after { transform: scale(0.85); }
+
+  /* 设置弹窗 */
+  #settings-mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.6);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+  }
+  #settings-mask.show { display: flex; }
+  #settings-panel {
+    background: var(--card);
+    border-radius: 16px;
+    width: 85%;
+    max-width: 360px;
+    padding: 24px;
+  }
+  #settings-panel h3 {
+    font-size: 18px;
+    margin-bottom: 16px;
+  }
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 0;
+    border-bottom: 1px solid #333;
+  }
+  .setting-row:last-of-type { border-bottom: none; }
+  .setting-row label { font-size: 15px; }
+  .switch {
+    position: relative;
+    width: 48px; height: 28px;
+    background: #555;
+    border-radius: 14px;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  .switch.on { background: var(--accent); }
+  .switch::after {
+    content: '';
+    position: absolute;
+    top: 3px; left: 3px;
+    width: 22px; height: 22px;
+    border-radius: 50%;
+    background: #fff;
+    transition: left 0.2s;
+  }
+  .switch.on::after { left: 23px; }
+  .btn-reset {
+    width: 100%;
+    margin-top: 16px;
+    padding: 12px;
+    border: none;
+    border-radius: 10px;
+    background: var(--danger);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-close {
+    width: 100%;
+    margin-top: 8px;
+    padding: 12px;
+    border: none;
+    border-radius: 10px;
+    background: #333;
+    color: #fff;
+    font-size: 15px;
+    cursor: pointer;
+  }
+
+  /* Toast 提示 */
+  #toast {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: rgba(0,0,0,0.8);
+    color: #fff;
+    padding: 12px 24px;
+    border-radius: 10px;
+    font-size: 16px;
+    font-weight: 600;
+    z-index: 200;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="preview-area">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="canvas"></canvas>
+
+    <div id="top-bar">
+      <div id="serial-card">
+        <div id="serial-label">当前编号</div>
+        <div id="serial-value">1-1-a</div>
+        <div id="group-row">
+          <button class="group-btn" id="btn-prev-group">◀ 上一大组</button>
+          <span id="group-text">第 1 大组</span>
+          <button class="group-btn" id="btn-next-group">下一大组 ▶</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="bottom-bar">
+    <button class="side-btn" id="btn-settings">⚙</button>
+    <button id="shutter" title="拍照"></button>
+    <button class="side-btn" id="btn-gallery">🖼</button>
+  </div>
+</div>
+
+<div id="settings-mask">
+  <div id="settings-panel">
+    <h3>设置</h3>
+    <div class="setting-row">
+      <label>水印显示时间</label>
+      <div class="switch" id="sw-time"></div>
+    </div>
+    <div class="setting-row">
+      <label>水印显示日期</label>
+      <div class="switch" id="sw-date"></div>
+    </div>
+    <button class="btn-reset" id="btn-reset">重置编号到 1-1-a</button>
+    <button class="btn-close" id="btn-close">关闭</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ============ 状态 ============
+  const STORE_KEY = 'serial_cam_state';
+  let state = {
+    group: 1,
+    subgroup: 1,
+    letter: 'a',
+    showTime: true,
+    showDate: true
+  };
+
+  // ============ 持久化 ============
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        state = Object.assign({}, state, saved);
+      }
+    } catch (e) { /* 忽略 */ }
+  }
+  function saveState() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(state));
+    } catch (e) { /* 忽略 */ }
+  }
+
+  // ============ 编号逻辑 ============
+  function currentSerial() {
+    return state.group + '-' + state.subgroup + '-' + state.letter;
+  }
+  function advanceSerial() {
+    // 拍完一张：a -> b；b -> 子组+1 回到 a
+    if (state.letter === 'a') {
+      state.letter = 'b';
+    } else {
+      state.subgroup += 1;
+      state.letter = 'a';
+    }
+    saveState();
+    updateUI();
+  }
+  function nextGroup() {
+    state.group += 1;
+    state.subgroup = 1;
+    state.letter = 'a';
+    saveState();
+    updateUI();
+  }
+  function prevGroup() {
+    state.group = Math.max(1, state.group - 1);
+    state.subgroup = 1;
+    state.letter = 'a';
+    saveState();
+    updateUI();
+  }
+  function resetSerial() {
+    state.group = 1;
+    state.subgroup = 1;
+    state.letter = 'a';
+    saveState();
+    updateUI();
+  }
+
+  // ============ DOM ============
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const serialValueEl = document.getElementById('serial-value');
+  const groupTextEl = document.getElementById('group-text');
+  const settingsMask = document.getElementById('settings-mask');
+  const toastEl = document.getElementById('toast');
+  const swTime = document.getElementById('sw-time');
+  const swDate = document.getElementById('sw-date');
+
+  function updateUI() {
+    serialValueEl.textContent = currentSerial();
+    groupTextEl.textContent = '第 ' + state.group + ' 大组';
+    swTime.classList.toggle('on', state.showTime);
+    swDate.classList.toggle('on', state.showDate);
+  }
+
+  // ============ Toast ============
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toastEl.classList.remove('show');
+    }, 1500);
+  }
+
+  // ============ 相机 ============
+  let stream = null;
+  async function startCamera() {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 3840 }, height: { ideal: 2160 } },
+        audio: false
+      });
+      video.srcObject = stream;
+      await video.play();
+    } catch (e) {
+      console.error('相机启动失败', e);
+      showToast('无法打开相机，请检查权限');
+    }
+  }
+
+  // ============ 拍照 + 水印 ============
+  function takePhoto() {
+    if (!stream) { showToast('相机未就绪'); return; }
+
+    const taken = currentSerial();   // 本次拍摄的编号
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (!vw || !vh) { showToast('相机未就绪'); return; }
+
+    // 1. 绘制原始画面到 canvas
+    canvas.width = vw;
+    canvas.height = vh;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, vw, vh);
+
+    // 2. 烧录水印
+    drawWatermark(ctx, vw, vh, taken);
+
+    // 3. 下载
+    const dataURL = canvas.toDataURL('image/jpeg', 0.92);
+    downloadImage(dataURL, taken);
+
+    // 4. 编号推进到下一张
+    advanceSerial();
+    showToast('已保存 ' + taken);
+  }
+
+  function drawWatermark(ctx, w, h, serial) {
+    const shortSide = Math.min(w, h);
+    const padding = shortSide * 0.04;
+    const serialSize = shortSide * 0.08;      // 编号字号
+    const infoSize = serialSize * 0.42;        // 日期时间字号
+
+    // 计算需要显示的文本
+    const now = new Date();
+    const dateStr = fmtDate(now);
+    const timeStr = fmtTime(now);
+    let infoText = '';
+    if (state.showDate && state.showTime) infoText = dateStr + ' ' + timeStr;
+    else if (state.showDate) infoText = dateStr;
+    else if (state.showTime) infoText = timeStr;
+
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'alphabetic';
+
+    // 阴影偏移
+    const shadowOffset = shortSide * 0.006;
+
+    // 布局：先算信息行（如果有），编号在信息行上方
+    let serialY, infoY;
+    if (infoText) {
+      const infoLineHeight = infoSize * 1.3;
+      infoY = h - padding;
+      serialY = infoY - infoLineHeight - padding * 0.5;
+    } else {
+      serialY = h - padding;
+    }
+
+    // 画编号（阴影 + 主体）
+    ctx.font = '700 ' + serialSize + 'px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillText(serial, w - padding + shadowOffset, serialY + shadowOffset);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(serial, w - padding, serialY);
+
+    // 画信息
+    if (infoText) {
+      ctx.font = infoSize + 'px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillText(infoText, w - padding + shadowOffset, infoY + shadowOffset);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(infoText, w - padding, infoY);
+    }
+  }
+
+  function fmtDate(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return y + '-' + m + '-' + day;
+  }
+  function fmtTime(d) {
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    return hh + ':' + mm + ':' + ss;
+  }
+
+  function downloadImage(dataURL, serial) {
+    const a = document.createElement('a');
+    const ts = new Date();
+    const name = 'Serial_' + serial + '_' +
+      fmtDate(ts) + '_' + fmtTime(ts).replace(/:/g, '') + '.jpg';
+    a.href = dataURL;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  // ============ 事件绑定 ============
+  document.getElementById('shutter').addEventListener('click', takePhoto);
+  document.getElementById('btn-next-group').addEventListener('click', nextGroup);
+  document.getElementById('btn-prev-group').addEventListener('click', prevGroup);
+  document.getElementById('btn-reset').addEventListener('click', function () {
+    resetSerial();
+    settingsMask.classList.remove('show');
+    showToast('已重置');
+  });
+  document.getElementById('btn-settings').addEventListener('click', function () {
+    settingsMask.classList.add('show');
+  });
+  document.getElementById('btn-close').addEventListener('click', function () {
+    settingsMask.classList.remove('show');
+  });
+  settingsMask.addEventListener('click', function (e) {
+    if (e.target === settingsMask) settingsMask.classList.remove('show');
+  });
+  document.getElementById('btn-gallery').addEventListener('click', function () {
+    showToast('照片已下载到浏览器默认保存位置');
+  });
+
+  swTime.addEventListener('click', function () {
+    state.showTime = !state.showTime;
+    saveState();
+    updateUI();
+  });
+  swDate.addEventListener('click', function () {
+    state.showDate = !state.showDate;
+    saveState();
+    updateUI();
+  });
+
+  // ============ 启动 ============
+  loadState();
+  updateUI();
+  startCamera();
+})();
+</script>
+</body>
+</html>
